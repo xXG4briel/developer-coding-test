@@ -1,0 +1,8 @@
+### 1
+GET http://localhost:8080/api/beststories?n=10
+### 2
+GET http://localhost:8080/api/beststories?n=100
+### 3
+GET http://localhost:8080/api/beststories?n=300
+### 4
+GET http://localhost:8080/api/beststories?n=500

@@ -1,0 +1,20 @@
+services:
+  api:
+    build:
+      context: ./developer-coding-test
+      target: runtime
+    ports:
+      - "8080:8080"
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Production
+      - HackerNews__CacheTtlSeconds=300
+      - HackerNews__MaxDegreeOfParallelism=10
+      - HackerNews__MaxN=500
+    restart: unless-stopped
+
+  tests:
+    build:
+      context: ./developer-coding-test
+      target: test
+    profiles:
+      - test
