@@ -1,17 +1,17 @@
 # HackerNews Best Stories API
 
-API RESTful em ASP.NET Core que retorna as N melhores histórias do Hacker News ordenadas por score, com cache e proteção contra sobrecarga do HN.
+A RESTful API built with ASP.NET Core that returns the top N Hacker News stories ordered by score, with caching and protection against HN overload.
 
-## Como rodar
+## How to run
 
-**Com Docker (recomendado):**
+**With Docker (recommended):**
 
 ```bash
 docker compose up --build
 curl "http://localhost:8080/api/beststories?n=10"
 ```
 
-**Localmente:**
+**Locally:**
 
 ```bash
 cd developer-coding-test
@@ -19,29 +19,29 @@ dotnet run --project HackerNews.Api
 curl "http://localhost:5000/api/beststories?n=10"
 ```
 
-**Testes unitários:**
+**Unit tests:**
 
 ```bash
-# localmente
+# locally
 cd developer-coding-test && dotnet test
 
-# via Docker (sem precisar do .NET instalado)
+# via Docker (no .NET installation required)
 docker compose --profile test run --rm tests
 ```
 
-## Contrato da API
+## API Contract
 
 ```
 GET /api/beststories?n={count}
 ```
 
-| Parâmetro | Comportamento |
+| Parameter | Behavior |
 |---|---|
 | `n <= 0` | 400 Bad Request |
-| `n > 500` | 400 Bad Request (cap documentado) |
-| `n > total disponível` | retorna o que existir, sem erro |
+| `n > 500` | 400 Bad Request (documented cap) |
+| `n > total available` | returns whatever exists, no error |
 
-Resposta:
+Response:
 
 ```json
 [
@@ -58,57 +58,57 @@ Resposta:
 
 ---
 
-## Decisões técnicas
+## Technical decisions
 
-### Cache no serviço, não no cliente HTTP
+### Cache at the service layer, not the HTTP client
 
-O resultado já processado — itens mapeados para `StoryResponse` e ordenados por score — é o que entra no `IMemoryCache`, não as respostas JSON cruas do Firebase. Isso significa que qualquer valor de `n` compartilha a mesma entrada de cache: uma única busca serve chamadas com `n=5`, `n=10` e `n=200` ao mesmo tempo.
+The already-processed result — items mapped to `StoryResponse` and sorted by score — is what goes into `IMemoryCache`, not the raw Firebase JSON responses. This means any value of `n` shares the same cache entry: a single fetch serves calls with `n=5`, `n=10`, and `n=200` simultaneously.
 
-TTL padrão de 5 minutos, configurável via `HackerNews__CacheTtlSeconds`.
+Default TTL is 5 minutes, configurable via `HackerNews__CacheTtlSeconds`.
 
-### Proteção contra cache stampede
+### Cache stampede protection
 
-Quando o cache expira e chegam 50 requisições ao mesmo tempo, sem proteção todas elas disparariam 50 chamadas ao HN. A solução usa `SemaphoreSlim(1, 1)` com double-checked locking:
+When the cache expires and 50 requests arrive simultaneously, without protection all of them would trigger 50 calls to HN. The solution uses `SemaphoreSlim(1, 1)` with double-checked locking:
 
-1. Checa o cache (sem lock) — retorna imediatamente se houver hit.
-2. Adquire o semáforo.
-3. Checa o cache de novo — pode ser que outro goroutine já tenha populado enquanto esperávamos.
-4. Só então busca do HN, popula o cache e libera o semáforo.
+1. Check the cache (lock-free) — return immediately on a hit.
+2. Acquire the semaphore.
+3. Check the cache again — another thread may have populated it while we were waiting.
+4. Only then fetch from HN, populate the cache, and release the semaphore.
 
-Resultado: uma rajada de N requisições simultâneas num miss dispara exatamente **uma** recarga.
+Result: a burst of N simultaneous requests on a miss triggers exactly **one** reload.
 
-`SemaphoreSlim` foi preferido a `Lazy<Task>` por ser mais legível e deixar o padrão explícito para quem revisar.
+`SemaphoreSlim` was preferred over `Lazy<Task>` for being more readable and making the pattern explicit for reviewers.
 
-### Concorrência limitada na busca dos itens
+### Bounded concurrency when fetching items
 
-O endpoint `beststories.json` retorna ~200 IDs. Buscar cada item sequencialmente seria lento; buscar todos de uma vez poderia sobrecarregar o HN e estourar connection pools.
+The `beststories.json` endpoint returns ~200 IDs. Fetching each item sequentially would be slow; fetching all at once could overload HN and exhaust connection pools.
 
-`Parallel.ForEachAsync` com `MaxDegreeOfParallelism` configurável (padrão: 10) resolve isso: corre várias buscas em paralelo mas mantém pressão controlada. O token de cancelamento é propagado até cada chamada HTTP individual.
+`Parallel.ForEachAsync` with a configurable `MaxDegreeOfParallelism` (default: 10) solves this: multiple fetches run in parallel while keeping the load controlled. The cancellation token is propagated to each individual HTTP call.
 
-### A ordem do `beststories.json` não é confiável
+### The order of `beststories.json` is not reliable
 
-O endpoint retorna IDs, não histórias. A documentação do HN não garante que esses IDs estão ordenados por score. Por isso, buscamos os detalhes de todos os itens e ordenamos pelo campo `score` real — não pela posição no array original.
+The endpoint returns IDs, not stories. HN's documentation does not guarantee those IDs are sorted by score. Therefore, we fetch the details of all items and sort by the actual `score` field — not by their position in the original array.
 
 ### Typed HttpClient + Polly
 
-`IHttpClientFactory` gerencia o ciclo de vida dos `HttpClient` e evita o problema clássico de socket exhaustion. `AddStandardResilienceHandler()` do pacote `Microsoft.Extensions.Http.Resilience` adiciona retry com backoff exponencial, timeout e circuit breaker com configurações sensatas por padrão — sem precisar escrever pipeline Polly manualmente.
+`IHttpClientFactory` manages the `HttpClient` lifecycle and avoids the classic socket exhaustion problem. `AddStandardResilienceHandler()` from the `Microsoft.Extensions.Http.Resilience` package adds retry with exponential backoff, timeout, and circuit breaker with sensible defaults — no need to write a Polly pipeline manually.
 
-### Mapeamento null-safe
+### Null-safe mapping
 
-Jobs e polls do HN frequentemente não têm `url` nem `descendants`. O mapeamento trata isso explicitamente: `uri` recebe `null` (não lança exceção), `commentCount` recebe `0`. `time` é epoch em segundos — convertido com `DateTimeOffset.FromUnixTimeSeconds` e serializado como ISO 8601 com offset (`+00:00`).
+HN jobs and polls frequently have no `url` or `descendants`. The mapping handles this explicitly: `uri` receives `null` (no exception thrown), `commentCount` receives `0`. `time` is epoch in seconds — converted with `DateTimeOffset.FromUnixTimeSeconds` and serialized as ISO 8601 with offset (`+00:00`).
 
-### Warm-up do cache na inicialização
+### Cache warm-up on startup
 
-A primeira requisição em um cache frio seria lenta — precisaria buscar ~200 IDs e depois os detalhes de cada item antes de responder. Para eliminar esse custo para o usuário, um `BackgroundService` (`CacheWarmupService`) é iniciado junto com a aplicação e pré-aquece o cache com `MaxN` itens imediatamente.
+The first request on a cold cache would be slow — it would need to fetch ~200 IDs and then the details of each item before responding. To eliminate that cost for the user, a `BackgroundService` (`CacheWarmupService`) starts alongside the application and pre-warms the cache with `MaxN` items immediately.
 
-Se o HN estiver indisponível na inicialização, o warm-up falha silenciosamente (apenas um log de warning) e a aplicação continua funcionando — o primeiro chamador real absorve o custo do cold start nesse caso de borda.
+If HN is unavailable at startup, the warm-up fails silently (just a warning log) and the application continues working — the first real caller absorbs the cold-start cost in that edge case.
 
-### Cap de 500 em `n`
+### Cap of 500 on `n`
 
-Sem um teto, um cold start com `n=10000` tentaria buscar 10 mil itens do HN de uma vez. O limite de 500 é documentado na resposta de erro e configurável via `HackerNews__MaxN`, deixando claro para o chamador que é uma restrição intencional, não um bug.
+Without a ceiling, a cold start with `n=10000` would try to fetch 10,000 items from HN at once. The limit of 500 is documented in the error response and configurable via `HackerNews__MaxN`, making it clear to the caller that this is an intentional restriction, not a bug.
 
 ---
 
-## Sobre o processo de desenvolvimento
+## About the development process
 
-Este projeto foi desenvolvido com assistência do **Claude Sonnet 4.6** (Anthropic) como par de programação via [Claude Code](https://claude.ai/code). O LLM foi usado para acelerar o scaffolding, discutir trade-offs arquiteturais e revisar decisões — todas as escolhas técnicas descritas acima foram deliberadas e validadas durante o processo.
+This project was developed with assistance from **Claude Sonnet 4.6** (Anthropic) as a pair-programming tool via [Claude Code](https://claude.ai/code). The LLM was used to accelerate scaffolding, discuss architectural trade-offs, and review decisions — all technical choices described above were deliberately made and validated throughout the process.
