@@ -20,6 +20,7 @@ builder.Services
     .AddStandardResilienceHandler();
 
 builder.Services.AddSingleton<IBestStoriesService, BestStoriesService>();
+builder.Services.AddHostedService<CacheWarmupService>();
 
 var app = builder.Build();
 

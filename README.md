@@ -97,6 +97,12 @@ O endpoint retorna IDs, não histórias. A documentação do HN não garante que
 
 Jobs e polls do HN frequentemente não têm `url` nem `descendants`. O mapeamento trata isso explicitamente: `uri` recebe `null` (não lança exceção), `commentCount` recebe `0`. `time` é epoch em segundos — convertido com `DateTimeOffset.FromUnixTimeSeconds` e serializado como ISO 8601 com offset (`+00:00`).
 
+### Warm-up do cache na inicialização
+
+A primeira requisição em um cache frio seria lenta — precisaria buscar ~200 IDs e depois os detalhes de cada item antes de responder. Para eliminar esse custo para o usuário, um `BackgroundService` (`CacheWarmupService`) é iniciado junto com a aplicação e pré-aquece o cache com `MaxN` itens imediatamente.
+
+Se o HN estiver indisponível na inicialização, o warm-up falha silenciosamente (apenas um log de warning) e a aplicação continua funcionando — o primeiro chamador real absorve o custo do cold start nesse caso de borda.
+
 ### Cap de 500 em `n`
 
 Sem um teto, um cold start com `n=10000` tentaria buscar 10 mil itens do HN de uma vez. O limite de 500 é documentado na resposta de erro e configurável via `HackerNews__MaxN`, deixando claro para o chamador que é uma restrição intencional, não um bug.
